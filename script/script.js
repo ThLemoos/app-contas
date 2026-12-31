@@ -6,364 +6,254 @@ const firebaseConfig = {
     messagingSenderId: "939142410016",
     appId: "1:939142410016:web:3d2beeb98fa8f849df7145"
 };
-
 firebase.initializeApp(firebaseConfig);
-const db = firebase.firestore();
+const doc = firebase.firestore().collection("dados").doc("usuario");
 
-let contas = [];
-let historico = [];
+// id|nome|sigla|cor|cor do texto (padrão branco)
+const BANCOS = `nubank|Nubank|Nu|#820ad1
+itau|Itaú|It|#ec7000
+bradesco|Bradesco|Br|#cc092f
+santander|Santander|Sa|#d80000
+bb|Banco do Brasil|BB|#fae128|#003d7a
+caixa|Caixa|CX|#0a64a8
+inter|Inter|In|#ff7a00
+c6|C6 Bank|C6|#242424
+btg|BTG Pactual|BTG|#0b2859
+safra|Safra|Sf|#1c2c5b
+picpay|PicPay|PP|#11a95c
+mercadopago|Mercado Pago|MP|#00a8e8
+pagbank|PagBank|PB|#1f8a3b
+neon|Neon|Ne|#00d3e0|#06303a
+next|Next|Nx|#00e05a|#06301a
+original|Original|Or|#00873e
+pan|Banco Pan|Pan|#0075c9
+bmg|BMG|BMG|#f36f21
+bv|Banco BV|BV|#2238a8
+sicoob|Sicoob|Sc|#00363d
+sicredi|Sicredi|Si|#3a8d1e
+banrisul|Banrisul|Bn|#0067b1
+brb|BRB|BRB|#1553a5
+bnb|Banco do Nordeste|BNB|#a6193c
+basa|Banco da Amazônia|BA|#007a4d
+banestes|Banestes|Bt|#004b93
+banpara|Banpará|Bp|#c8102e
+banese|Banese|Be|#00753a
+xp|XP|XP|#111111
+digio|Digio|Dg|#0a2a66
+sofisa|Sofisa|So|#00806e
+daycoval|Daycoval|Dy|#00467f
+mercantil|Mercantil|Mc|#004a98
+agibank|Agibank|Ag|#0068d6
+crefisa|Crefisa|Cf|#00579d
+porto|Porto Bank|Po|#0057d9
+carrefour|Carrefour|Cr|#1e4ea1
+midway|Midway (Riachuelo)|Mw|#222222
+realize|Realize (Renner)|Rz|#b5121b
+stone|Stone|St|#00873f
+cora|Cora|Co|#e8285c
+infinitepay|InfinitePay|IP|#151515
+asaas|Asaas|As|#0030b9
+recargapay|RecargaPay|RP|#0b6fb8
+nomad|Nomad|Nd|#e6c200|#1a1a1a
+wise|Wise|Wi|#9fe870|#163300
+unicred|Unicred|Un|#00694e
+cresol|Cresol|Cs|#e56a10
+ailos|Ailos|Ai|#005ca8
+citi|Citi|Ci|#056dae
+outro|Outro banco|?|#6b7089`.split("\n").map(l => { const [id, nome, sigla, cor, txt = "#fff"] = l.split("|"); return { id, nome, sigla, cor, txt }; });
 
-document.addEventListener("DOMContentLoaded", () => {
-    mostrarMes();
-    carregarDados();
-    configurarKeyboard();
-    esconderSplash();
-});
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const brl = v => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const soma = l => l.reduce((t, c) => t + Math.round(c.valor * 100), 0) / 100;
+const semAcento = s => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const chave = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+const somaMes = (ref, n) => { const [a, m] = ref.split("-").map(Number); return chave(new Date(a, m - 1 + n, 1)); };
+const nomeMes = ref => { const [a, m] = ref.split("-").map(Number); const t = new Date(a, m - 1, 1).toLocaleDateString("pt-BR", { month: "long" }); return `${t[0].toUpperCase()}${t.slice(1)} ${a}`; };
+// Regra: o que é lançado neste mês é pago no próximo
+const proximo = () => somaMes(chave(new Date()), 1);
+const novoId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
-function esconderSplash() {
-    setTimeout(() => {
-        const splash = document.getElementById("splash");
-        if (splash) {
-            splash.classList.add("hidden");
-            setTimeout(() => splash.remove(), 500);
-        }
-    }, 1400);
+function banco(c) {
+    const t = semAcento(c.banco || c.cartao || "");
+    return BANCOS.find(b => b.id === c.banco)
+        || BANCOS.find(b => new RegExp(`\\b${semAcento(b.nome)}\\b`).test(t) || new RegExp(`\\b${b.id}\\b`).test(t))
+        || BANCOS[BANCOS.length - 1];
+}
+const icone = b => `<i class="ico" style="background:${b.cor};color:${b.txt}">${b.sigla}</i>`;
+function agrupar(lista) {
+    const g = new Map();
+    lista.forEach(c => { const b = banco(c); if (!g.has(b)) g.set(b, []); g.get(b).push(c); });
+    return [...g].sort((a, b) => soma(b[1]) - soma(a[1]));
 }
 
-function configurarKeyboard() {
-    document.getElementById("valorConta").addEventListener("keydown", (e) => {
-        if (e.key === "Enter") adicionarConta();
-    });
-    document.getElementById("nomeConta").addEventListener("keydown", (e) => {
-        if (e.key === "Enter") document.getElementById("valorConta").focus();
-    });
-    document.getElementById("cartao").addEventListener("keydown", (e) => {
-        if (e.key === "Enter") document.getElementById("nomeConta").focus();
-    });
-}
+let contas = [], historico = [], saldos = {}, sel = proximo(), pronto = false;
 
-async function carregarDados() {
-    try {
-        const doc = await db.collection("dados").doc("usuario").get();
-        if (doc.exists) {
-            const data = doc.data();
-            contas = data.contas || [];
-            historico = data.historico || [];
-        }
-        renderizar();
-    } catch (e) {
-        toast("Erro ao carregar dados", "error");
-    }
-}
+doc.onSnapshot({ includeMetadataChanges: true }, snap => {
+    // Sem resposta do servidor não grava nada, para não apagar o que já existe
+    if (!snap.exists && snap.metadata.fromCache) return;
+    const d = snap.data() || {};
+    contas = d.contas || [];
+    historico = d.historico || [];
+    saldos = d.saldos || {};
+    pronto = true;
+    let antigas = false;
+    contas.forEach(c => { if (!c.id) { c.id = novoId(); antigas = true; } if (!c.ref) { c.ref = proximo(); antigas = true; } });
+    if (antigas && !snap.metadata.fromCache) salvar();
+    renderizar();
+}, () => toast("Erro ao carregar os dados"));
 
-async function salvar() {
-    try {
-        await db.collection("dados").doc("usuario").set({
-            contas: contas,
-            historico: historico
-        });
-    } catch (e) {
-        toast("Erro ao salvar", "error");
-    }
-}
-
-db.collection("dados").doc("usuario").onSnapshot((doc) => {
-    if (doc.exists) {
-        const data = doc.data();
-        contas = data.contas || [];
-        historico = data.historico || [];
-        renderizar();
-    }
-});
-
-function mostrarMes() {
-    const meses = [
-        "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
-        "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"
-    ];
-    const hoje = new Date();
-    document.getElementById("mesAtual").innerText =
-        meses[hoje.getMonth()].toUpperCase() + " " + hoje.getFullYear();
-}
-
-function adicionarConta() {
-    const cartao = document.getElementById("cartao").value.trim();
-    const nome = document.getElementById("nomeConta").value.trim();
-    const valorRaw = document.getElementById("valorConta").value;
-    const valor = parseFloat(valorRaw);
-
-    if (!cartao) { toast("Informe o cartão ou pessoa", "error"); document.getElementById("cartao").focus(); return; }
-    if (!nome) { toast("Informe a descrição da conta", "error"); document.getElementById("nomeConta").focus(); return; }
-    if (!valorRaw || isNaN(valor) || valor <= 0) { toast("Informe um valor válido", "error"); document.getElementById("valorConta").focus(); return; }
-
-    contas.push({ cartao, nome, valor });
-    salvar();
-
-    document.getElementById("nomeConta").value = "";
-    document.getElementById("valorConta").value = "";
-    document.getElementById("nomeConta").focus();
-
-    toast("Conta adicionada!", "success");
+function salvar() {
+    renderizar();
+    doc.set({ contas, historico, saldos }, { mergeFields: ["contas", "historico", "saldos"] })
+        .catch(() => toast("Erro ao salvar"));
 }
 
 function renderizar() {
-    const lista = document.getElementById("listaContas");
-    const emptyState = document.getElementById("emptyState");
+    const doMes = contas.filter(c => c.ref === sel);
+    const total = soma(doMes), pago = soma(doMes.filter(c => c.paga));
+    const atrasado = contas.map(c => c.ref).filter(r => r < proximo()).sort()[0];
+    const grupos = agrupar(doMes);
 
-    let total = contas.reduce((acc, c) => acc + c.valor, 0);
+    $("resumo").innerHTML = `
+      <div class="mes"><button data-acao="mes" data-v="-1" aria-label="Mês anterior">‹</button>
+        <div><h2>Pagar em ${nomeMes(sel)}</h2><small>Contas feitas em ${nomeMes(somaMes(sel, -1))}</small></div>
+        <button data-acao="mes" data-v="1" aria-label="Próximo mês">›</button></div>
+      <div class="total">${brl(total)}</div>
+      <div class="barra">${grupos.map(([b, l]) => `<span title="${b.nome}" style="flex:${soma(l)};background:${b.cor}"></span>`).join("")}</div>
+      <div class="linha"><span>Pago ${brl(pago)}</span><span>Falta ${brl(soma(doMes.filter(c => !c.paga)))}</span></div>
+      <div class="linha">
+        ${atrasado && atrasado !== sel ? `<button class="btn" data-acao="ir" data-v="${atrasado}">${nomeMes(atrasado)} ainda está aberto</button>` : "<span></span>"}
+        ${doMes.length ? `<button class="btn" data-acao="fechar">Fechar ${nomeMes(sel)}</button>` : ""}</div>`;
 
-    // Total hero
-    document.getElementById("totalGeral").innerText = formatarMoeda(total);
-    document.getElementById("badgeQtd").innerText = contas.length;
+    $("lista").innerHTML = grupos.map(([b, l]) => {
+        const saldo = saldos[sel]?.[b.id];
+        const resto = saldo === undefined ? null : (Math.round(saldo * 100) - Math.round(soma(l.filter(c => !c.paga)) * 100)) / 100;
+        return `<article class="card"><div class="cab">${icone(b)}<h3>${b.nome}</h3><b>${brl(soma(l))}</b></div>
+          ${l.map(c => `<div class="item ${c.paga ? "paga" : ""}">
+            <input type="checkbox" data-pagar="${c.id}" ${c.paga ? "checked" : ""} aria-label="Paga">
+            <span>${esc(c.nome)}</span><b>${brl(c.valor)}</b>
+            <button class="mini" data-acao="editar" data-v="${c.id}">Editar</button></div>`).join("")}
+          <div class="calc"><label for="s-${b.id}">Tenho neste banco (R$)</label>
+            <input id="s-${b.id}" data-saldo="${b.id}" type="number" step="0.01" inputmode="decimal" value="${saldo ?? ""}">
+            ${resto === null ? "" : `<output class="${resto < 0 ? "mau" : "bom"}">${resto < 0 ? "Falta" : "Sobra"} ${brl(Math.abs(resto))}</output>`}</div></article>`;
+    }).join("") || `<p class="vazio">Nenhuma conta para ${nomeMes(sel)}. Toque em “Nova conta” para começar.</p>`;
 
-    const qtdEl = document.getElementById("qtdContas");
-    qtdEl.innerText = contas.length === 0
-        ? "Nenhuma conta ainda"
-        : `${contas.length} ${contas.length === 1 ? "conta" : "contas"} registrada${contas.length === 1 ? "" : "s"}`;
+    $("telaHist").innerHTML = (historico.map((h, i) => `
+      <details class="card" data-i="${i}"><summary><span>${esc(h.mes)}</span><span>${brl(h.total)}</span></summary>
+        ${agrupar(h.contas).map(([b, l]) => `<div class="item">${icone(b)}<span><strong>${b.nome}</strong></span><b>${brl(soma(l))}</b></div>
+          ${l.map(c => `<div class="item"><span>${esc(c.nome)}</span><b>${brl(c.valor)}</b></div>`).join("")}`).join("")}
+        <div class="linha"><button class="btn" data-acao="reabrir" data-v="${i}">Reabrir mês</button>
+          <button class="btn mau" data-acao="apagarMes" data-v="${i}">Excluir</button></div></details>`).join("")
+        || `<p class="vazio">Os meses que você fechar aparecem aqui.</p>`)
+        + `<p class="vazio"><button class="btn" data-acao="backup">Baixar cópia dos dados</button></p>`;
+}
 
-    const cardsAntigos = lista.querySelectorAll(".card");
-    cardsAntigos.forEach(c => c.remove());
+let edit = null, escolhido = null;
+function abrirForm(c) {
+    edit = c || null;
+    escolhido = c ? banco(c).id : escolhido;
+    const meses = [...new Set([-2, -1, 0, 1, 2].map(n => somaMes(proximo(), n)).concat(c ? c.ref : sel))].sort();
+    const antes = c && banco(c).id === "outro" && c.cartao !== "Outro banco" ? c.cartao : "";
+    $("dlg").innerHTML = `<h2>${c ? "Editar conta" : "Nova conta"}</h2>
+      <label for="busca">Banco</label>${antes ? `<small>Cadastrada antes como “${esc(antes)}”</small>` : ""}
+      <input id="busca" placeholder="Buscar banco">
+      <div class="bancos">${BANCOS.map(b => `<button class="banco ${b.id === escolhido ? "sel" : ""}" data-acao="banco" data-v="${b.id}">${icone(b)}${b.nome}</button>`).join("")}</div>
+      <label for="fNome">Descrição</label><input id="fNome" value="${esc(c?.nome || "")}" placeholder="ex: mercado, internet">
+      <label for="fValor">Valor (R$)</label><input id="fValor" type="number" step="0.01" inputmode="decimal" value="${c?.valor ?? ""}">
+      <label for="fRef">Mês do pagamento</label><select id="fRef">${meses.map(r => `<option value="${r}" ${r === (c ? c.ref : sel) ? "selected" : ""}>${nomeMes(r)}</option>`).join("")}</select>
+      <div class="linha"><button class="btn" data-acao="cancelar">Cancelar</button>
+        ${c ? `<button class="btn mau" data-acao="excluir">Excluir</button>` : ""}
+        <button class="btn primario" data-acao="gravar">Salvar conta</button></div>`;
+    $("dlg").showModal();
+}
 
-    if (contas.length === 0) {
-        emptyState.style.display = "block";
-        return;
+const acoes = {
+    aba(v) {
+        $("telaContas").hidden = $("nova").hidden = v !== "contas";
+        $("telaHist").hidden = v !== "hist";
+        $("abaContas").classList.toggle("ativa", v === "contas");
+        $("abaHist").classList.toggle("ativa", v === "hist");
+        scrollTo(0, 0);
+    },
+    mes(v) { sel = somaMes(sel, +v); renderizar(); },
+    ir(v) { sel = v; renderizar(); },
+    nova() { sel = sel < proximo() ? proximo() : sel; renderizar(); abrirForm(); },
+    editar(v) { abrirForm(contas.find(c => c.id === v)); },
+    cancelar() { $("dlg").close(); },
+    banco(v) {
+        escolhido = v;
+        document.querySelectorAll(".banco").forEach(el => el.classList.toggle("sel", el.dataset.v === v));
+    },
+    gravar() {
+        const nome = $("fNome").value.trim(), valor = Math.round(parseFloat($("fValor").value) * 100) / 100;
+        const b = BANCOS.find(x => x.id === escolhido);
+        if (!b) return alert("Escolha o banco.");
+        if (!nome || !(valor > 0)) return alert("Preencha a descrição e um valor maior que zero.");
+        const antigo = edit && b.id === "outro" && banco(edit).id === "outro" ? edit.cartao : b.nome;
+        const nova = { id: edit?.id || novoId(), banco: b.id, cartao: antigo, nome, valor, ref: $("fRef").value, paga: !!edit?.paga };
+        const i = contas.findIndex(c => c.id === nova.id);
+        if (i < 0) contas.push(nova); else contas[i] = nova;
+        sel = nova.ref;
+        $("dlg").close(); salvar(); toast("Conta salva");
+    },
+    excluir() {
+        if (!confirm("Excluir esta conta?")) return;
+        contas = contas.filter(c => c.id !== edit.id);
+        $("dlg").close(); salvar();
+    },
+    fechar() {
+        const doMes = contas.filter(c => c.ref === sel);
+        if (!confirm(`Fechar o pagamento de ${nomeMes(sel)}? As contas vão para o histórico.`)) return;
+        historico.unshift({ mes: nomeMes(sel), ref: sel, total: soma(doMes), contas: doMes });
+        contas = contas.filter(c => c.ref !== sel);
+        sel = somaMes(sel, 1); salvar(); toast("Mês fechado");
+    },
+    reabrir(v) {
+        const h = historico[v];
+        if (!confirm(`Reabrir ${h.mes}?`)) return;
+        const ref = h.ref || proximo();
+        contas.push(...h.contas.map(c => ({ ...c, id: c.id || novoId(), ref })));
+        historico.splice(v, 1);
+        sel = ref; salvar(); acoes.aba("contas");
+    },
+    apagarMes(v) {
+        if (!confirm("Excluir este mês do histórico?")) return;
+        historico.splice(v, 1); salvar();
+    },
+    backup() {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([JSON.stringify({ contas, historico, saldos }, null, 2)], { type: "application/json" }));
+        a.download = "controlefacil-copia.json"; a.click();
     }
+};
 
-    emptyState.style.display = "none";
-
-    let agrupado = {};
-    contas.forEach((c, index) => {
-        if (!agrupado[c.cartao]) agrupado[c.cartao] = [];
-        agrupado[c.cartao].push({ ...c, index });
-    });
-
-    let delay = 0;
-    for (let cartao in agrupado) {
-        const info = getInfoCartao(cartao);
-        const subtotal = agrupado[cartao].reduce((acc, c) => acc + c.valor, 0);
-
-        const card = document.createElement("div");
-        card.className = "card";
-        card.style.animationDelay = `${delay}ms`;
-
-        let itensHtml = agrupado[cartao].map(c => `
-            <div class="item-conta">
-                <span class="item-nome">${escHtml(c.nome)}</span>
-                <span class="item-valor">${formatarMoeda(c.valor)}</span>
-                <button class="btn-excluir" onclick="excluirConta(${c.index})" title="Remover">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-                </button>
-            </div>
-        `).join("");
-
-        card.innerHTML = `
-            <div class="card-header">
-                <div class="icone" style="background:${info.cor}">${info.icone}</div>
-                <div class="card-header-info">
-                    <h3>${escHtml(cartao)}</h3>
-                    <div class="card-subtotal">${agrupado[cartao].length} ${agrupado[cartao].length === 1 ? "item" : "itens"}</div>
-                </div>
-            </div>
-            <div class="card-body">${itensHtml}</div>
-            <div class="card-footer">
-                <span class="subtotal-label">Subtotal</span>
-                <span class="subtotal-valor">${formatarMoeda(subtotal)}</span>
-            </div>
-        `;
-
-        lista.appendChild(card);
-        delay += 50;
+document.addEventListener("click", e => {
+    const el = e.target.closest("[data-acao]");
+    if (!el) return;
+    if (!pronto && el.dataset.acao !== "aba") return toast("Aguarde, carregando seus dados");
+    acoes[el.dataset.acao](el.dataset.v);
+});
+document.addEventListener("change", e => {
+    const { pagar, saldo } = e.target.dataset;
+    if (pagar) { const c = contas.find(x => x.id === pagar); c.paga = e.target.checked; salvar(); }
+    if (saldo) {
+        saldos[sel] = saldos[sel] || {};
+        if (e.target.value === "") delete saldos[sel][saldo]; else saldos[sel][saldo] = +e.target.value;
+        salvar();
     }
+});
+document.addEventListener("input", e => {
+    if (e.target.id !== "busca") return;
+    const t = semAcento(e.target.value);
+    document.querySelectorAll(".banco").forEach(el => el.hidden = !semAcento(el.textContent).includes(t));
+});
+
+let timer;
+function toast(msg) {
+    $("toast").textContent = msg;
+    $("toast").className = "on";
+    clearTimeout(timer);
+    timer = setTimeout(() => $("toast").className = "", 2500);
 }
-
-function fecharMes() {
-    if (contas.length === 0) {
-        toast("Não há contas para fechar!", "error");
-        return;
-    }
-
-    if (!confirm(`Fechar ${document.getElementById("mesAtual").innerText}? Isso moverá as contas para o histórico.`)) return;
-
-    const mesTexto = document.getElementById("mesAtual").innerText;
-    const total = contas.reduce((acc, c) => acc + c.valor, 0);
-
-    historico.unshift({
-        mes: mesTexto,
-        total: total,
-        contas: [...contas]
-    });
-
-    contas = [];
-    salvar();
-    toast("Mês fechado com sucesso! 🎉", "success");
-}
-
-function renderizarHistorico() {
-    const div = document.getElementById("historico");
-    div.innerHTML = "";
-
-    if (historico.length === 0) {
-        div.innerHTML = `
-            <div class="hist-empty">
-                <div class="hist-empty-icon">📭</div>
-                <div class="hist-empty-text">Nenhum mês no histórico</div>
-            </div>
-        `;
-        return;
-    }
-
-    historico.forEach((mes, index) => {
-        const card = document.createElement("div");
-        card.className = "hist-card";
-
-        let agrupado = {};
-        mes.contas.forEach(c => {
-            if (!agrupado[c.cartao]) agrupado[c.cartao] = [];
-            agrupado[c.cartao].push(c);
-        });
-
-        let subcardsHtml = "";
-        for (let cartao in agrupado) {
-            const info = getInfoCartao(cartao);
-            const subtotal = agrupado[cartao].reduce((acc, c) => acc + c.valor, 0);
-
-            let itensHtml = agrupado[cartao].map(c => `
-                <div class="hist-item">
-                    <span class="hist-item-nome">${escHtml(c.nome)}</span>
-                    <span class="hist-item-val">${formatarMoeda(c.valor)}</span>
-                </div>
-            `).join("");
-
-            subcardsHtml += `
-                <div class="hist-sub-card">
-                    <div class="hist-sub-header">
-                        <div class="icone" style="background:${info.cor}; width:28px; height:28px; font-size:11px;">${info.icone}</div>
-                        <span class="hist-sub-nome">${escHtml(cartao)}</span>
-                        <span class="hist-sub-total">${formatarMoeda(subtotal)}</span>
-                    </div>
-                    ${itensHtml}
-                </div>
-            `;
-        }
-
-        card.innerHTML = `
-            <div class="hist-card-header" onclick="toggleHistCard(this)">
-                <span class="hist-mes-nome">${escHtml(mes.mes)}</span>
-                <div class="hist-right">
-                    <span class="hist-total">${formatarMoeda(mes.total)}</span>
-                    <button class="hist-del" onclick="excluirMes(event, ${index})" title="Excluir mês">
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></svg>
-                    </button>
-                    <svg class="hist-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
-                </div>
-            </div>
-            <div class="hist-body">
-                ${subcardsHtml}
-            </div>
-        `;
-
-        div.appendChild(card);
-    });
-}
-
-function toggleHistCard(header) {
-    header.classList.toggle("aberto");
-    const body = header.nextElementSibling;
-    const chevron = header.querySelector(".hist-chevron");
-    body.classList.toggle("aberto");
-    chevron.classList.toggle("rotated");
-}
-
-let scrollYSalvo = 0;
-
-function abrirHistorico() {
-    renderizarHistorico();
-
-    scrollYSalvo = window.scrollY;
-    document.body.style.position = "fixed";
-    document.body.style.top = `-${scrollYSalvo}px`;
-    document.body.style.width = "100%";
-    document.body.style.overflow = "hidden";
-
-    document.getElementById("modalHistorico").classList.add("open");
-
-    setTimeout(() => {
-        const body = document.querySelector(".modal-body");
-        if (body) body.scrollTop = 0;
-    }, 50);
-}
-
-function fecharHistorico() {
-    document.getElementById("modalHistorico").classList.remove("open");
-
-    document.body.style.position = "";
-    document.body.style.top = "";
-    document.body.style.width = "";
-    document.body.style.overflow = "";
-    window.scrollTo(0, scrollYSalvo);
-}
-
-function fecharSeClicouFora(event) {
-    if (event.target === document.getElementById("modalHistorico")) {
-        fecharHistorico();
-    }
-}
-
-function excluirMes(event, index) {
-    event.stopPropagation();
-    if (!confirm("Excluir este mês do histórico?")) return;
-    historico.splice(index, 1);
-    salvar();
-    renderizarHistorico();
-    toast("Mês removido", "success");
-}
-
-function excluirConta(index) {
-    if (!confirm("Remover esta conta?")) return;
-    contas.splice(index, 1);
-    salvar();
-    toast("Conta removida", "success");
-}
-
-function getInfoCartao(cartao) {
-    const c = cartao.toLowerCase();
-    if (c.includes("nubank")) return { cor: "#8A05BE", icone: "Nu" };
-    if (c.includes("itaú") || c.includes("itau")) return { cor: "#FF6200", icone: "it" };
-    if (c.includes("inter")) return { cor: "#FF8700", icone: "IN" };
-    if (c.includes("bradesco")) return { cor: "#CC092F", icone: "Bd" };
-    if (c.includes("santander")) return { cor: "#EC0000", icone: "Sa" };
-    if (c.includes("caixa")) return { cor: "#005CA9", icone: "CE" };
-    if (c.includes("bruna")) return { cor: "#E11D48", icone: "B" };
-    if (c.includes("mãe") || c.includes("mae")) return { cor: "#EC4899", icone: "M" };
-    if (c.includes("pai")) return { cor: "#2563EB", icone: "P" };
-    if (c.includes("c6")) return { cor: "#333", icone: "C6" };
-
-    const cores = ["#7C3AED", "#0891B2", "#059669", "#D97706", "#DC2626", "#9333EA", "#0284C7"];
-    let hash = 0;
-    for (let i = 0; i < cartao.length; i++) hash = cartao.charCodeAt(i) + ((hash << 5) - hash);
-    const cor = cores[Math.abs(hash) % cores.length];
-    return { cor, icone: cartao.substring(0, 2).toUpperCase() };
-}
-
-function formatarMoeda(valor) {
-    return valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-}
-
-function escHtml(str) {
-    return String(str)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-}
-
-let toastTimer;
-function toast(msg, tipo = "") {
-    const el = document.getElementById("toast");
-    el.textContent = msg;
-    el.className = "toast show " + tipo;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => {
-        el.className = "toast";
-    }, 2800);
-}
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
