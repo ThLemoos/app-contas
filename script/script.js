@@ -60,6 +60,9 @@ unicred|Unicred|Un|#00694e
 cresol|Cresol|Cs|#e56a10
 ailos|Ailos|Ai|#005ca8
 citi|Citi|Ci|#056dae
+99pay|99Pay|99|#ffdd00|#1a1a1a
+shopee|Shopee|🛍️|#ee4d2d
+faculdade|Faculdade|🎓|#5b3fb8
 outro|Outro banco|?|#6b7089`.split("\n").map(l => { const [id, nome, sigla, cor, txt = "#fff"] = l.split("|"); return { id, nome, sigla, cor, txt }; });
 
 const $ = id => document.getElementById(id);
